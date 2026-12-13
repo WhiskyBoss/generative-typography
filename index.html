@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>生成式字體排印 Generative Typography</title>
+<style>
+:root{--bg:#101014;--panel:#1a1a22;--ink:#f2f0ea;--mut:#a7a3b8;--acc:#ffb454;--line:#2e2e3c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif}
+header,main,footer{max-width:1060px;margin:auto;padding:14px 16px}
+h1{font-size:1.45rem;margin:.2em 0}.sub{color:var(--mut);font-size:.92rem;line-height:1.55}
+canvas#stage{width:100%;height:auto;display:block;background:#17171f;border:1px solid var(--line);border-radius:14px;touch-action:manipulation}
+#domStrip{margin-top:10px;padding:14px 10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;white-space:nowrap;text-align:center;min-height:64px}
+#domStrip span{display:inline-block;will-change:transform}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+label{display:block;font-size:.86rem;color:var(--mut);margin:.55em 0 .25em}
+input[type=text],select{width:100%;padding:10px;border-radius:9px;border:1px solid var(--line);background:#121218;color:var(--ink);font-size:1rem}
+input[type=range]{width:100%} .val{color:var(--acc);font-variant-numeric:tabular-nums}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{padding:10px 14px;border-radius:999px;border:1px solid var(--line);background:#242432;color:var(--ink);font-size:.95rem;cursor:pointer}
+button:active,button.on{background:var(--acc);color:#1a1206;border-color:var(--acc)}
+.note{font-size:.86rem;color:var(--mut);line-height:1.6}
+footer{color:var(--mut);font-size:.82rem;line-height:1.6;border-top:1px solid var(--line);margin-top:18px}
+</style>
+</head>
+<body>
+<header>
+<h1>生成式字體排印 <span style="color:var(--acc)">Generative Typography</span></h1>
+<p class="sub">每個字母都由同一組公式即時生成：字重／字寬（<code>font-variation-settings</code>）、旋轉、縮放、波浪與流場位移、顏色。改文字、拉滑桿、換模式，畫面與下方 DOM 預覽同步更新，可匯出 PNG。</p>
+</header>
+<main>
+<canvas id="stage" width="1000" height="520" aria-label="生成式排印畫布"></canvas>
+<div id="domStrip" aria-label="DOM 可變字體預覽"></div>
+<p class="note" id="vfNote"></p>
+
+<div class="grid">
+<section class="card">
+<label for="txt">文字（可多行概念上以單行排版，支援中英文）</label>
+<input type="text" id="txt" value="字體的流動 FLOW" maxlength="60">
+<label for="mode">動畫／生成模式</label>
+<select id="mode">
+<option value="wave">波浪 Wave</option>
+<option value="flow">流場 Flow field</option>
+<option value="spiral">螺旋 Spiral</option>
+<option value="scatter">散佈 Scatter（種子決定）</option>
+<option value="pulse">脈動 Pulse</option>
+<option value="cascade">階梯 Cascade</option>
+</select>
+<label for="palette">配色</label>
+<select id="palette">
+<option value="sunset">夕陽 Sunset</option>
+<option value="ocean">海洋 Ocean</option>
+<option value="neon">霓虹 Neon</option>
+<option value="mono">墨色 Mono</option>
+<option value="candy">糖果 Candy</option>
+</select>
+<label for="seed">隨機種子 <span class="val" id="seedVal"></span></label>
+<input type="range" id="seed" min="1" max="999" step="1" value="42">
+</section>
+
+<section class="card">
+<label for="amp">振幅 Amplitude <span class="val" id="ampVal"></span></label>
+<input type="range" id="amp" min="0" max="120" step="1" value="42">
+<label for="freq">頻率 Frequency <span class="val" id="freqVal"></span></label>
+<input type="range" id="freq" min="0" max="2" step="0.01" value="0.55">
+<label for="spacing">字距 Spacing <span class="val" id="spacingVal"></span></label>
+<input type="range" id="spacing" min="0.6" max="1.8" step="0.01" value="1.05">
+<label for="size">字級 Size <span class="val" id="sizeVal"></span></label>
+<input type="range" id="size" min="28" max="150" step="1" value="84">
+</section>
+
+<section class="card">
+<label for="speed">速度 Speed <span class="val" id="speedVal"></span></label>
+<input type="range" id="speed" min="0" max="3" step="0.01" value="1">
+<label for="rot">旋轉強度 Rotation <span class="val" id="rotVal"></span></label>
+<input type="range" id="rot" min="0" max="1.2" step="0.01" value="0.35">
+<label for="weightAmp">字重變化 Weight range <span class="val" id="weightAmpVal"></span></label>
+<input type="range" id="weightAmp" min="0" max="800" step="10" value="520">
+<label for="widthAmp">字寬變化 Width range <span class="val" id="widthAmpVal"></span></label>
+<input type="range" id="widthAmp" min="0" max="75" step="1" value="38">
+</section>
+</div>
+
+<div class="row" id="presets" aria-label="預設"></div>
+<div class="row">
+<button id="btnPlay" type="button">⏸ 暫停</button>
+<button id="btnShuffle" type="button">🎲 換種子</button>
+<button id="btnPng" type="button">⬇ 匯出 PNG</button>
+<button id="btnDark" type="button">🌗 切換底色</button>
+</div>
+<p class="note" id="status" role="status"></p>
+<p class="note">誠實說明：本站不載入任何網路字體。字重／字寬軸（<code>wght</code>／<code>wdth</code>）只有在你的系統字體本身是可變字體（variable font）且支援該軸時才會真正以字體軸呈現；否則瀏覽器會以最接近的靜態字重代替，字寬則由本站以水平縮放（scaleX）近似。畫布（Canvas）路徑同樣受系統字體限制，部分瀏覽器不支援 Canvas 的 <code>fontVariationSettings</code>，此時以數值字重＋縮放近似。</p>
+</main>
+<footer>免責聲明：本站為生成藝術與排印教學工具，輸出僅供個人創作與學習使用；使用系統字體匯出的圖片，其字體授權請依該字體的授權條款自行確認。本站不收集任何資料，文字只在本機瀏覽器處理。</footer>
+<script>
+"use strict";
+/* ---------- pure core ---------- */
+function clamp(v,lo,hi){return Math.min(hi,Math.max(lo,v));}
+function mulberry32(seed){let a=(seed>>>0)||1;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+/* deterministic per-index hash in [0,1) */
+function hash01(i,seed){let h=Math.imul((i+1)^0x9E3779B9,0x85EBCA6B)^Math.imul((seed|0)||1,0xC2B2AE35);h^=h>>>13;h=Math.imul(h,0x27D4EB2F);h^=h>>>15;return(h>>>0)/4294967296;}
+var PALETTES={
+ sunset:[[255,94,98],[255,180,84],[255,221,128],[214,64,132]],
+ ocean:[[38,132,255],[34,211,238],[52,255,196],[30,64,175]],
+ neon:[[57,255,20],[0,229,255],[255,0,200],[255,240,0]],
+ mono:[[240,238,230],[170,166,158],[110,106,100],[240,238,230]],
+ candy:[[255,105,180],[255,182,213],[135,206,250],[186,255,201]]
+};
+function lerp(a,b,t){return a+(b-a)*t;}
+function paletteColor(name,t){
+ var pal=PALETTES[name]||PALETTES.sunset;
+ var u=((t%1)+1)%1, seg=u*pal.length, i=Math.floor(seg)%pal.length, f=seg-Math.floor(seg);
+ var A=pal[i],B=pal[(i+1)%pal.length];
+ return [Math.round(lerp(A[0],B[0],f)),Math.round(lerp(A[1],B[1],f)),Math.round(lerp(A[2],B[2],f))];
+}
+function variationSettings(weight,width){
+ return "'wght' "+Math.round(clamp(weight,100,900))+", 'wdth' "+Math.round(clamp(width,50,125));
+}
+var DEFAULTS={mode:"wave",palette:"sunset",seed:42,amp:42,freq:0.55,spacing:1.05,size:84,speed:1,rot:0.35,weightAmp:520,widthAmp:38};
+function clampParams(p){
+ p=Object.assign({},DEFAULTS,p||{});
+ p.amp=clamp(+p.amp||0,0,200); p.freq=clamp(+p.freq||0,0,4);
+ p.spacing=clamp(+p.spacing||1,0.3,3); p.size=clamp(+p.size||84,10,240);
+ p.speed=clamp(+p.speed||0,0,5); p.rot=clamp(+p.rot||0,0,2);
+ p.weightAmp=clamp(+p.weightAmp||0,0,800); p.widthAmp=clamp(+p.widthAmp||0,0,75);
+ p.seed=(p.seed|0)||1;
+ if(!PALETTES[p.palette])p.palette="sunset";
+ if(["wave","flow","spiral","scatter","pulse","cascade"].indexOf(p.mode)<0)p.mode="wave";
+ return p;
+}
+/* Approx advance width: CJK/fullwidth ~1em, others ~0.58em, space 0.35em.
+   Real canvas rendering measures with measureText when available; this pure
+   approximation keeps layout deterministic and testable. */
+function charAdvance(ch,size){
+ if(ch===" ")return size*0.35;
+ var c=ch.codePointAt(0);
+ var wide=(c>=0x1100&&c<=0x115F)||(c>=0x2E80&&c<=0xA4CF)||(c>=0xAC00&&c<=0xD7A3)||(c>=0xF900&&c<=0xFAFF)||(c>=0xFE30&&c<=0xFE6F)||(c>=0xFF00&&c<=0xFF60)||(c>=0x20000);
+ return size*(wide?1:0.58);
+}
+function layoutText(text,p){
+ p=clampParams(p);
+ var chars=Array.from(String(text||""));
+ var widths=chars.map(function(ch){return charAdvance(ch,p.size)*p.spacing;});
+ var total=widths.reduce(function(s,w){return s+w;},0);
+ var x=-total/2, out=[];
+ chars.forEach(function(ch,i){out.push({ch:ch,i:i,x:x+widths[i]/2,width:widths[i]});x+=widths[i];});
+ return {chars:out,totalWidth:total};
+}
+/* Flow-field angle at a point: curl-ish sum of sines (deterministic, smooth). */
+function flowAngle(x,y,t,freq){
+ var s=0.006*(0.4+freq);
+ return Math.sin(x*s+t*0.7)+Math.cos(y*s*1.3-t*0.5)+0.6*Math.sin((x+y)*s*0.6+t*0.3);
+}
+/* Per-letter generative transform. t in seconds. Pure & deterministic. */
+function letterTransform(i,n,t,p,baseX){
+ p=clampParams(p); t=+t||0; baseX=+baseX||0;
+ var phase=p.freq*i*2.2 + t*p.speed*2.0;
+ var dx=0,dy=0,rot=0,scale=1;
+ var h1=hash01(i,p.seed),h2=hash01(i+7919,p.seed),h3=hash01(i+104729,p.seed);
+ if(p.mode==="wave"){
+   dy=p.amp*Math.sin(phase);
+   rot=p.rot*0.6*Math.cos(phase);
+   scale=1+0.16*Math.sin(phase+1.1);
+ }else if(p.mode==="flow"){
+   var ang=flowAngle(baseX,0,t*p.speed,p.freq);
+   dx=p.amp*0.7*Math.cos(ang); dy=p.amp*0.7*Math.sin(ang);
+   rot=p.rot*0.5*Math.sin(ang);
+   scale=1+0.12*Math.cos(ang*1.7);
+ }else if(p.mode==="spiral"){
+   var u=n>1?i/(n-1):0, a=u*Math.PI*3.2 - t*p.speed*0.9, r=p.amp*(0.25+u);
+   dx=r*Math.cos(a)*0.55; dy=r*Math.sin(a)*0.75;
+   rot=p.rot*Math.sin(a); scale=0.75+0.55*u+0.08*Math.sin(t*p.speed*2+i);
+ }else if(p.mode==="scatter"){
+   dx=(h1-0.5)*2*p.amp + 6*Math.sin(t*p.speed*1.7+h3*6.283);
+   dy=(h2-0.5)*2*p.amp + 6*Math.cos(t*p.speed*1.3+h1*6.283);
+   rot=p.rot*(h3-0.5)*2 + 0.08*Math.sin(t*p.speed+h2*6.283);
+   scale=0.8+0.5*h2;
+ }else if(p.mode==="pulse"){
+   var s=Math.sin(phase);
+   scale=1+0.38*s; dy=-p.amp*0.35*Math.max(0,s);
+   rot=p.rot*0.25*Math.cos(phase);
+ }else{ /* cascade */
+   var u2=n>1?i/(n-1):0.5;
+   dy=(u2-0.5)*2*p.amp + 8*Math.sin(phase);
+   dx=10*Math.sin(phase*0.7);
+   rot=p.rot*(u2-0.5)*1.6; scale=1.25-0.5*u2;
+ }
+ /* weight/width ride a travelling wave so the axis change is visible */
+ var wv=0.5+0.5*Math.sin(phase+0.6);
+ var weight=clamp(500+(wv-0.5)*p.weightAmp,100,900);
+ var width=clamp(100+(0.5-wv)*p.widthAmp,50,125);
+ var colorT=(n>1?i/Math.max(1,n-1):0)*0.85 + 0.07*Math.sin(t*p.speed*0.6+i*0.3);
+ return {dx:dx,dy:dy,rot:rot,scale:scale,scaleX:scale*(width/100),scaleY:scale,
+   weight:weight,width:width,color:paletteColor(p.palette,colorT),
+   opacity:0.82+0.18*Math.sin(phase+2.0)};
+}
+function composition(text,t,p){
+ p=clampParams(p);
+ var lay=layoutText(text,p);
+ return lay.chars.map(function(c){
+   var tr=letterTransform(c.i,lay.chars.length,t,p,c.x);
+   return Object.assign({},c,tr,{x:c.x+tr.dx,y:tr.dy});
+ });
+}
+var PRESETS=[
+ {name:"🌊 海浪",params:{mode:"wave",palette:"ocean",amp:52,freq:0.5,rot:0.4,weightAmp:600,widthAmp:45,speed:1.1}},
+ {name:"🌀 漩渦",params:{mode:"spiral",palette:"neon",amp:95,freq:0.7,rot:0.8,weightAmp:500,widthAmp:30,speed:0.8}},
+ {name:"🍃 流場",params:{mode:"flow",palette:"candy",amp:70,freq:0.9,rot:0.5,weightAmp:650,widthAmp:55,speed:0.9}},
+ {name:"✨ 星散",params:{mode:"scatter",palette:"sunset",amp:80,freq:0.4,rot:0.9,weightAmp:700,widthAmp:40,speed:0.7}},
+ {name:"💓 脈動",params:{mode:"pulse",palette:"sunset",amp:60,freq:0.65,rot:0.2,weightAmp:800,widthAmp:60,speed:1.4}},
+ {name:"🪜 階梯",params:{mode:"cascade",palette:"mono",amp:85,freq:0.45,rot:0.6,weightAmp:450,widthAmp:25,speed:0.8}}
+];
+window.__app={clamp:clamp,mulberry32:mulberry32,hash01:hash01,paletteColor:paletteColor,
+ variationSettings:variationSettings,clampParams:clampParams,charAdvance:charAdvance,
+ layoutText:layoutText,flowAngle:flowAngle,letterTransform:letterTransform,
+ composition:composition,PALETTES:PALETTES,PRESETS:PRESETS,DEFAULTS:DEFAULTS};
+
+/* ---------- UI ---------- */
+var $=function(id){return document.getElementById(id);};
+var playing=true,dark=true,t0=(typeof performance!=="undefined"?performance.now():0),pausedAt=0;
+function readParams(){
+ return clampParams({mode:$("mode").value,palette:$("palette").value,seed:+$("seed").value,
+  amp:+$("amp").value,freq:+$("freq").value,spacing:+$("spacing").value,size:+$("size").value,
+  speed:+$("speed").value,rot:+$("rot").value,weightAmp:+$("weightAmp").value,widthAmp:+$("widthAmp").value});
+}
+function syncLabels(p){
+ $("seedVal").textContent=p.seed;$("ampVal").textContent=p.amp;$("freqVal").textContent=p.freq.toFixed(2);
+ $("spacingVal").textContent=p.spacing.toFixed(2);$("sizeVal").textContent=p.size;
+ $("speedVal").textContent=p.speed.toFixed(2);$("rotVal").textContent=p.rot.toFixed(2);
+ $("weightAmpVal").textContent=p.weightAmp;$("widthAmpVal").textContent=p.widthAmp;
+}
+function draw(t){
+ var cv=$("stage"); if(!cv)return;
+ var p=readParams(); syncLabels(p);
+ var text=$("txt").value||" ";
+ var comp=composition(text,t,p);
+ var ctx=null; try{ctx=cv.getContext&&cv.getContext("2d");}catch(e){ctx=null;}
+ if(ctx){
+   ctx.fillStyle=dark?"#17171f":"#f4f1e8"; ctx.fillRect(0,0,cv.width,cv.height);
+   ctx.textAlign="center"; ctx.textBaseline="middle";
+   comp.forEach(function(c){
+     if(c.ch===" ")return;
+     ctx.save();
+     ctx.translate(cv.width/2+c.x,cv.height/2+c.y);
+     ctx.rotate(c.rot); ctx.scale(c.scaleX,c.scaleY);
+     ctx.globalAlpha=clamp(c.opacity,0.15,1);
+     ctx.fillStyle="rgb("+c.color.join(",")+")";
+     ctx.font=Math.round(c.weight)+" "+p.size+"px system-ui,'Noto Sans TC','PingFang TC',sans-serif";
+     try{ if("fontVariationSettings" in ctx) ctx.fontVariationSettings=variationSettings(c.weight,c.width); }catch(e){}
+     ctx.fillText(c.ch,0,0);
+     ctx.restore();
+   });
+ }
+ /* DOM strip: real CSS font-variation-settings per letter */
+ var strip=$("domStrip");
+ strip.style.background=dark?"":"#f4f1e8";
+ if(strip.dataset.text!==text){
+   strip.dataset.text=text; strip.innerHTML="";
+   Array.from(text).forEach(function(ch){var s=document.createElement("span");s.textContent=ch===" "?"\u00a0":ch;strip.appendChild(s);});
+ }
+ var spans=strip.children;
+ for(var i=0;i<spans.length&&i<comp.length;i++){
+   var c=comp[i],s=spans[i];
+   s.style.fontSize=Math.round(p.size*0.62)+"px";
+   s.style.fontWeight=Math.round(c.weight);
+   s.style.fontVariationSettings=variationSettings(c.weight,c.width);
+   s.style.color="rgb("+c.color.join(",")+")";
+   s.style.transform="translate("+c.dx.toFixed(1)+"px,"+(c.dy*0.62).toFixed(1)+"px) rotate("+c.rot.toFixed(3)+"rad) scale("+c.scaleX.toFixed(3)+","+c.scaleY.toFixed(3)+")";
+   s.style.margin="0 "+((p.spacing-1)*8).toFixed(1)+"px";
+ }
+ $("status").textContent="字母 "+comp.length+" 個 · 模式 "+p.mode+" · 種子 "+p.seed+" · t="+t.toFixed(2)+"s";
+}
+function frame(now){
+ var t=playing?(now-t0)/1000:pausedAt;
+ draw(t);
+ if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+}
+PRESETS.forEach(function(pr){
+ var b=document.createElement("button");b.type="button";b.textContent=pr.name;
+ b.addEventListener("click",function(){
+   var p=Object.assign({},readParams(),pr.params);
+   $("mode").value=p.mode;$("palette").value=p.palette;$("amp").value=p.amp;$("freq").value=p.freq;
+   $("rot").value=p.rot;$("weightAmp").value=p.weightAmp;$("widthAmp").value=p.widthAmp;$("speed").value=p.speed;
+   draw(playing?(performance.now()-t0)/1000:pausedAt);
+ });
+ $("presets").appendChild(b);
+});
+["txt","mode","palette","seed","amp","freq","spacing","size","speed","rot","weightAmp","widthAmp"].forEach(function(id){
+ $(id).addEventListener("input",function(){draw(playing?(performance.now()-t0)/1000:pausedAt);});
+});
+$("btnPlay").addEventListener("click",function(){
+ if(playing){pausedAt=(performance.now()-t0)/1000;playing=false;this.textContent="▶ 播放";}
+ else{t0=performance.now()-pausedAt*1000;playing=true;this.textContent="⏸ 暫停";}
+});
+$("btnShuffle").addEventListener("click",function(){
+ $("seed").value=1+Math.floor(Math.random()*999);
+ draw(playing?(performance.now()-t0)/1000:pausedAt);
+});
+$("btnDark").addEventListener("click",function(){dark=!dark;draw(playing?(performance.now()-t0)/1000:pausedAt);});
+$("btnPng").addEventListener("click",function(){
+ var cv=$("stage"); draw(playing?(performance.now()-t0)/1000:pausedAt);
+ if(cv&&cv.toBlob){cv.toBlob(function(blob){
+   if(!blob)return; var a=document.createElement("a");
+   a.href=URL.createObjectURL(blob);a.download="generative-typography.png";a.click();
+   setTimeout(function(){URL.revokeObjectURL(a.href);},4000);
+ });}
+});
+$("vfNote").textContent=("CSS" in window&&CSS.supports&&CSS.supports("font-variation-settings","'wght' 700"))
+ ?"你的瀏覽器支援 font-variation-settings 語法；實際字重／字寬變化幅度仍取決於系統字體是否為可變字體。"
+ :"你的瀏覽器不支援 font-variation-settings，將以數值字重＋水平縮放近似。";
+draw(0);
+if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+</script>
+</body>
+</html>
